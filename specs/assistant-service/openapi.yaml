@@ -1,0 +1,190 @@
+openapi: 3.1.0
+info:
+  title: Assistant Service (RAG generation)
+  version: 1.0.0
+  description: >
+    Answers questions about insurance products and the caller's own policies. Retrieves passages from
+    document-service with the caller's own token, asks the LLM (gpt-oss-20b on Azure AI Foundry) to answer only
+    from those passages, and returns the answer with validated citations.
+  license: { name: Proprietary, identifier: LicenseRef-Proprietary }
+servers:
+  - url: http://localhost:8009
+security:
+  - bearerAuth: []
+paths:
+  /assistant/ask:
+    post:
+      operationId: ask
+      summary: Ask a question (CUSTOMER, UNDERWRITER, ADMIN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AskRequest' }
+      responses:
+        '200':
+          description: Answer (grounded with citations, or the not-found reply)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AskResponse' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /assistant/conversations:
+    get:
+      operationId: listConversations
+      summary: The caller's conversations, newest first
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ConversationSummary' }
+  /assistant/conversations/{conversation_id}:
+    get:
+      operationId: getConversation
+      summary: One conversation with its messages (owner, or ADMIN)
+      parameters:
+        - { name: conversation_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+        '404': { $ref: '#/components/responses/Error' }
+  /assistant/feedback:
+    post:
+      operationId: giveFeedback
+      summary: Rate one of the caller's answers
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FeedbackRequest' }
+      responses:
+        '201':
+          description: Stored
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Feedback' }
+        '404': { $ref: '#/components/responses/Error' }
+    get:
+      operationId: listFeedback
+      summary: All feedback with the question and answer, for quality review (ADMIN)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/FeedbackReview' }
+        '403': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {}
+    AskRequest:
+      type: object
+      additionalProperties: false
+      required: [question]
+      properties:
+        question: { type: string, minLength: 3, maxLength: 1000 }
+        conversation_id: { type: [string, 'null'] }
+        filters:
+          type: object
+          additionalProperties: false
+          properties:
+            policy_number: { type: [string, 'null'] }
+            product_code: { type: [string, 'null'], enum: [TERM_LIFE, HEALTH, MOTOR, null] }
+            doc_type: { type: [string, 'null'] }
+    Citation:
+      type: object
+      required: [n, document_id, chunk_id, title, section, doc_type]
+      properties:
+        n: { type: integer }
+        document_id: { type: string }
+        chunk_id: { type: string }
+        title: { type: string }
+        section: { type: string }
+        doc_type: { type: string }
+    AskResponse:
+      type: object
+      required: [conversation_id, message_id, answer, citations, grounded, model, latency_ms]
+      properties:
+        conversation_id: { type: string }
+        message_id: { type: string }
+        answer: { type: string }
+        citations: { type: array, items: { $ref: '#/components/schemas/Citation' } }
+        grounded: { type: boolean, description: 'true when the answer cites at least one retrieved passage' }
+        model: { type: [string, 'null'], description: 'null when the LLM was not called' }
+        latency_ms: { type: integer }
+    ConversationSummary:
+      type: object
+      required: [id, title, message_count, created_at, updated_at]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        message_count: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Message:
+      type: object
+      required: [id, role, content, citations, grounded, created_at]
+      properties:
+        id: { type: string }
+        role: { type: string, enum: [user, assistant] }
+        content: { type: string }
+        citations: { type: array, items: { $ref: '#/components/schemas/Citation' } }
+        grounded: { type: [boolean, 'null'] }
+        created_at: { type: string, format: date-time }
+    Conversation:
+      allOf:
+        - $ref: '#/components/schemas/ConversationSummary'
+      type: object
+      required: [messages]
+      properties:
+        messages: { type: array, items: { $ref: '#/components/schemas/Message' } }
+    FeedbackRequest:
+      type: object
+      additionalProperties: false
+      required: [message_id, rating]
+      properties:
+        message_id: { type: string }
+        rating: { type: string, enum: [UP, DOWN] }
+        comment: { type: [string, 'null'], maxLength: 1000 }
+    Feedback:
+      type: object
+      required: [id, message_id, rating, comment, created_at]
+      properties:
+        id: { type: string }
+        message_id: { type: string }
+        rating: { type: string, enum: [UP, DOWN] }
+        comment: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+    FeedbackReview:
+      allOf:
+        - $ref: '#/components/schemas/Feedback'
+      type: object
+      required: [user_id, question, answer, grounded, model]
+      properties:
+        user_id: { type: string }
+        question: { type: string }
+        answer: { type: string }
+        grounded: { type: [boolean, 'null'] }
+        model: { type: [string, 'null'] }

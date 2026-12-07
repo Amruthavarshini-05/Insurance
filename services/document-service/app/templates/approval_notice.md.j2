@@ -1,0 +1,16 @@
+# {{ meta.title }}
+
+## Summary
+Dear {{ customer_name }}, your application for {{ product_name }} (policy number {{ policy_number }}) has been approved.
+
+## Decision
+Decision: Approved on {{ generated_date }}.
+{% if reason %}
+Underwriter note: {{ reason }}
+{% endif %}
+
+## Payment Due
+The first annual premium of {{ annual_premium | inr }} is due now. Cover starts only after this payment is received.
+
+## Next Steps
+Pay the premium from My Policies. Your policy schedule will be issued as soon as the payment succeeds.

@@ -1,0 +1,351 @@
+openapi: 3.1.0
+info:
+  title: Customer Service
+  version: 1.0.0
+  description: Customer profiles (PII) and KYC verification. Source of age, smoker status, occupation class and KYC status.
+  license: { name: Proprietary, identifier: LicenseRef-Proprietary }
+servers:
+  - url: http://localhost:8002
+security:
+  - bearerAuth: []
+paths:
+  /customers/me:
+    post:
+      operationId: createMyProfile
+      summary: Create the caller's profile (CUSTOMER)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerCreate' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Customer' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    get:
+      operationId: getMyProfile
+      summary: Get the caller's profile (CUSTOMER)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Customer' }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      operationId: updateMyProfile
+      summary: Update contact and risk details (CUSTOMER). Date of birth is immutable.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerUpdate' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Customer' }
+        '404': { $ref: '#/components/responses/Error' }
+  /customers:
+    get:
+      operationId: listCustomers
+      summary: List customers (ADMIN, UNDERWRITER)
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Customer' }
+        '403': { $ref: '#/components/responses/Error' }
+  /internal/customers/by-user/{user_id}:
+    get:
+      operationId: getCustomerByUser
+      summary: Internal lookup by auth user id (SERVICE, ADMIN, UNDERWRITER). Blocked at the gateway.
+      parameters:
+        - { name: user_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Customer' }
+        '404': { $ref: '#/components/responses/Error' }
+  /customers/me/kyc:
+    get:
+      operationId: getMyKyc
+      summary: KYC status and the two document slots (CUSTOMER)
+      responses:
+        '200':
+          description: KYC state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycState' }
+        '404': { $ref: '#/components/responses/Error' }
+  /customers/me/kyc/documents:
+    post:
+      operationId: uploadKycDocument
+      summary: Upload an ID document; it is verified immediately (BR-K2..K7)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [doc_type, file]
+              properties:
+                doc_type: { $ref: '#/components/schemas/KycDocType' }
+                file: { type: string, format: binary, description: 'PDF, JPG, PNG or TXT, max 10 MB' }
+      responses:
+        '201':
+          description: Uploaded and checked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycDocument' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /customers/me/kyc/documents/{document_id}/file:
+    get:
+      operationId: downloadMyKycFile
+      summary: The original file of one of my KYC documents
+      parameters:
+        - { name: document_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: File, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /kyc:
+    get:
+      operationId: listKycCases
+      summary: KYC cases for staff (ADMIN, UNDERWRITER)
+      parameters:
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/KycStatus' } }
+        - { name: needs_review, in: query, schema: { type: boolean, default: false } }
+      responses:
+        '200':
+          description: Cases
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/KycCaseSummary' } }
+        '403': { $ref: '#/components/responses/Error' }
+  /kyc/{customer_id}:
+    get:
+      operationId: getKycCase
+      summary: One customer's KYC with every check, flags and AI notes (staff)
+      parameters:
+        - { name: customer_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycCase' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /kyc/{customer_id}/documents/{document_id}/file:
+    get:
+      operationId: downloadKycFile
+      summary: The original file of a KYC document (staff)
+      parameters:
+        - { name: customer_id, in: path, required: true, schema: { type: string } }
+        - { name: document_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: File, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /kyc/{customer_id}/documents/{document_id}/decision:
+    post:
+      operationId: decideKycDocument
+      summary: Approve or reject a document waiting for review (ADMIN, UNDERWRITER; BR-K8)
+      parameters:
+        - { name: customer_id, in: path, required: true, schema: { type: string } }
+        - { name: document_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KycDecision' }
+      responses:
+        '200':
+          description: Updated case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycCase' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {}
+    KycStatus:
+      type: string
+      enum: [NOT_STARTED, PENDING, VERIFIED, REJECTED]
+    KycDocType:
+      type: string
+      enum: [PAN, AADHAAR, PASSPORT, DRIVING_LICENCE, VOTER_ID]
+    KycCheck:
+      type: object
+      required: [name, result, detail]
+      properties:
+        name: { type: string }
+        result: { type: string, enum: [PASS, FAIL, UNSURE] }
+        detail: { type: string }
+    KycDocument:
+      type: object
+      additionalProperties: false
+      required: [id, doc_type, label, slot, filename, size_bytes, uploaded_at, status, message, checks, masked_number]
+      properties:
+        id: { type: string }
+        doc_type: { $ref: '#/components/schemas/KycDocType' }
+        label: { type: string }
+        slot: { type: string, enum: [PAN, ID_PROOF] }
+        filename: { type: string }
+        size_bytes: { type: integer }
+        uploaded_at: { type: string, format: date-time }
+        status: { type: string, enum: [VERIFIED, REJECTED, NEEDS_REVIEW] }
+        message: { type: string }
+        checks: { type: array, items: { $ref: '#/components/schemas/KycCheck' } }
+        masked_number: { type: [string, 'null'], description: 'Only the last 4 characters are visible (BR-K7)' }
+    KycReviewDocument:
+      description: Staff view of a document. Same fields as KycDocument plus what the checks found.
+      type: object
+      additionalProperties: false
+      required: [id, doc_type, label, slot, filename, size_bytes, uploaded_at, status, message, checks, masked_number,
+                 read_method, extracted, keywords_found, flags, ai_notes]
+      properties:
+        id: { type: string }
+        doc_type: { $ref: '#/components/schemas/KycDocType' }
+        label: { type: string }
+        slot: { type: string, enum: [PAN, ID_PROOF] }
+        filename: { type: string }
+        size_bytes: { type: integer }
+        uploaded_at: { type: string, format: date-time }
+        status: { type: string, enum: [VERIFIED, REJECTED, NEEDS_REVIEW] }
+        message: { type: string }
+        checks: { type: array, items: { $ref: '#/components/schemas/KycCheck' } }
+        masked_number: { type: [string, 'null'] }
+        read_method: { type: string, enum: [text, pdf-text, ocr, none] }
+        extracted: { type: object, additionalProperties: { type: string } }
+        keywords_found: { type: array, items: { type: string } }
+        flags:
+          type: array
+          items: { type: string, enum: [DUPLICATE_ID, AI_MISMATCH, AI_SUSPICIOUS, PROMPT_INJECTION] }
+        ai_notes: { type: array, items: { type: string } }
+        ai_model: { type: [string, 'null'] }
+        reviewed_by: { type: [string, 'null'] }
+        reviewed_at: { type: [string, 'null'], format: date-time }
+        review_reason: { type: [string, 'null'] }
+    KycSlot:
+      type: object
+      required: [slot, label, description, accepted_types, document]
+      properties:
+        slot: { type: string, enum: [PAN, ID_PROOF] }
+        label: { type: string }
+        description: { type: string }
+        accepted_types: { type: array, items: { $ref: '#/components/schemas/KycDocType' } }
+        document:
+          oneOf:
+            - $ref: '#/components/schemas/KycDocument'
+            - type: 'null'
+    KycState:
+      type: object
+      additionalProperties: false
+      required: [status, message, updated_at, slots]
+      properties:
+        status: { $ref: '#/components/schemas/KycStatus' }
+        message: { type: string }
+        updated_at: { type: [string, 'null'], format: date-time }
+        slots: { type: array, items: { $ref: '#/components/schemas/KycSlot' } }
+    KycCaseSummary:
+      type: object
+      required: [customer_id, full_name, email, kyc_status, needs_review, flags, updated_at]
+      properties:
+        customer_id: { type: string }
+        full_name: { type: string }
+        email: { type: string }
+        kyc_status: { $ref: '#/components/schemas/KycStatus' }
+        needs_review: { type: integer }
+        flags: { type: array, items: { type: string } }
+        updated_at: { type: [string, 'null'], format: date-time }
+    KycCase:
+      allOf:
+        - $ref: '#/components/schemas/KycCaseSummary'
+      type: object
+      required: [date_of_birth, message, documents]
+      properties:
+        date_of_birth: { type: string, format: date }
+        message: { type: [string, 'null'] }
+        documents: { type: array, items: { $ref: '#/components/schemas/KycReviewDocument' } }
+    KycDecision:
+      type: object
+      additionalProperties: false
+      required: [decision, reason]
+      properties:
+        decision: { type: string, enum: [APPROVE, REJECT] }
+        reason: { type: string, minLength: 10, maxLength: 1000 }
+    OccupationClass:
+      type: string
+      enum: [LOW, MEDIUM, HIGH]
+    CustomerUpdate:
+      type: object
+      additionalProperties: false
+      required: [full_name, phone, address_line, city, state, postal_code, occupation_class, smoker]
+      properties:
+        full_name: { type: string, minLength: 2, maxLength: 120 }
+        phone: { type: string, pattern: '^\+[1-9][0-9]{9,14}$' }
+        address_line: { type: string, minLength: 3, maxLength: 200 }
+        city: { type: string, minLength: 2, maxLength: 80 }
+        state: { type: string, minLength: 2, maxLength: 80 }
+        postal_code: { type: string, pattern: '^[1-9][0-9]{5}$' }
+        occupation_class: { $ref: '#/components/schemas/OccupationClass' }
+        smoker: { type: boolean }
+    CustomerCreate:
+      allOf:
+        - $ref: '#/components/schemas/CustomerUpdate'
+      type: object
+      required: [date_of_birth]
+      properties:
+        date_of_birth: { type: string, format: date }
+    Customer:
+      type: object
+      additionalProperties: false
+      required: [id, user_id, email, full_name, date_of_birth, age, phone, address_line, city, state,
+                 postal_code, country, occupation_class, smoker, kyc_status, created_at, updated_at]
+      properties:
+        id: { type: string }
+        user_id: { type: string }
+        email: { type: string }
+        full_name: { type: string }
+        date_of_birth: { type: string, format: date }
+        age: { type: integer }
+        phone: { type: string }
+        address_line: { type: string }
+        city: { type: string }
+        state: { type: string }
+        postal_code: { type: string }
+        country: { type: string }
+        occupation_class: { $ref: '#/components/schemas/OccupationClass' }
+        smoker: { type: boolean }
+        kyc_status: { $ref: '#/components/schemas/KycStatus' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }

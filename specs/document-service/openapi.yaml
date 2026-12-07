@@ -1,0 +1,242 @@
+openapi: 3.1.0
+info:
+  title: Document / RAG Service
+  version: 2.0.0
+  description: >
+    Generates every customer-facing document in one structured format (YAML front matter + fixed Markdown
+    sections), accepts admin uploads of policy wordings, stores all files in Azure Blob Storage, chunks and
+    embeds them, and serves access-controlled hybrid (keyword + vector) retrieval for RAG.
+  license: { name: Proprietary, identifier: LicenseRef-Proprietary }
+servers:
+  - url: http://localhost:8007
+security:
+  - bearerAuth: []
+paths:
+  /documents:
+    get:
+      operationId: listDocuments
+      summary: CUSTOMER sees own + public documents; staff see all
+      parameters:
+        - { name: doc_type, in: query, schema: { $ref: '#/components/schemas/DocType' } }
+        - { name: policy_number, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/DocumentSummary' }
+  /documents/upload:
+    post:
+      operationId: uploadDocument
+      summary: Upload a policy wording or brochure (ADMIN). PDF, Markdown or text, max 10 MB. Always PUBLIC.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, product_code, title]
+              properties:
+                file: { type: string, format: binary }
+                product_code: { type: string, enum: [TERM_LIFE, HEALTH, MOTOR] }
+                title: { type: string, minLength: 3, maxLength: 150 }
+      responses:
+        '201':
+          description: Stored in Blob Storage, chunked and embedded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DocumentSummary' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /documents/{document_id}:
+    get:
+      operationId: getDocument
+      summary: One document with its Markdown content (owner or staff; PUBLIC documents for anyone)
+      parameters:
+        - { name: document_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK (content read from Blob Storage)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Document' }
+        '404': { $ref: '#/components/responses/Error' }
+  /documents/{document_id}/file:
+    get:
+      operationId: downloadDocumentFile
+      summary: Original uploaded file, or the generated Markdown file
+      parameters:
+        - { name: document_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: File bytes
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/Error' }
+  /documents/{document_id}/chunks:
+    get:
+      operationId: getDocumentChunks
+      summary: The indexed chunks of a document, in order (owner or staff)
+      parameters:
+        - { name: document_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Chunk' }
+        '404': { $ref: '#/components/responses/Error' }
+  /rag/search:
+    post:
+      operationId: ragSearch
+      summary: Retrieve the most relevant chunks the caller may see (BR-D3). Hybrid = BM25 + vector fused with RRF.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SearchRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SearchResponse' }
+        '422': { $ref: '#/components/responses/Error' }
+  /rag/chunks:
+    get:
+      operationId: exportChunks
+      summary: Bulk export of chunks with metadata (ADMIN, SERVICE)
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 500 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Chunk' }
+        '403': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {}
+    DocType:
+      type: string
+      enum: [QUOTE, APPROVAL_NOTICE, REJECTION_NOTICE, PAYMENT_RECEIPT, POLICY_SCHEDULE, PRODUCT_TERMS, POLICY_WORDING,
+             CLAIM_DECISION]
+    DocumentMetadata:
+      type: object
+      description: Same fields as the YAML front matter. Validated before storage.
+      required: [doc_id, doc_type, schema_version, tenant_id, title, language, visibility, customer_user_id,
+                 product_code, policy_number, quote_id, version, generated_at, source_event_id, source_event_type]
+      properties:
+        doc_id: { type: string }
+        doc_type: { $ref: '#/components/schemas/DocType' }
+        schema_version: { type: string, const: '1.0' }
+        tenant_id: { type: string }
+        title: { type: string }
+        language: { type: string, const: en-IN }
+        visibility: { type: string, enum: [PRIVATE, PUBLIC] }
+        customer_user_id: { type: [string, 'null'] }
+        product_code: { type: string, enum: [TERM_LIFE, HEALTH, MOTOR] }
+        policy_number: { type: [string, 'null'] }
+        quote_id: { type: [string, 'null'] }
+        version: { type: integer, minimum: 1 }
+        generated_at: { type: string, format: date-time }
+        source_event_id: { type: [string, 'null'] }
+        source_event_type: { type: [string, 'null'] }
+        source_file: { type: [string, 'null'] }
+    DocumentSummary:
+      type: object
+      required: [id, doc_type, title, visibility, product_code, policy_number, version, source_file, size_bytes, created_at]
+      properties:
+        id: { type: string }
+        doc_type: { $ref: '#/components/schemas/DocType' }
+        title: { type: string }
+        visibility: { type: string, enum: [PRIVATE, PUBLIC] }
+        product_code: { type: string }
+        policy_number: { type: [string, 'null'] }
+        version: { type: integer }
+        source_file: { type: [string, 'null'] }
+        size_bytes: { type: integer }
+        created_at: { type: string, format: date-time }
+    Document:
+      allOf:
+        - $ref: '#/components/schemas/DocumentSummary'
+      type: object
+      required: [metadata, content_markdown, storage]
+      properties:
+        metadata: { $ref: '#/components/schemas/DocumentMetadata' }
+        content_markdown: { type: string, description: 'Full document read from Blob Storage' }
+        storage:
+          type: object
+          required: [container, blob_name, source_blob_name]
+          properties:
+            container: { type: string }
+            blob_name: { type: string }
+            source_blob_name: { type: [string, 'null'] }
+    Chunk:
+      type: object
+      required: [chunk_id, document_id, seq, doc_type, title, section, text, metadata]
+      properties:
+        chunk_id: { type: string }
+        document_id: { type: string }
+        seq: { type: integer }
+        doc_type: { $ref: '#/components/schemas/DocType' }
+        title: { type: string }
+        section: { type: string }
+        text: { type: string, description: 'Contextualised chunk text (title + section header + content)' }
+        metadata: { $ref: '#/components/schemas/DocumentMetadata' }
+    SearchRequest:
+      type: object
+      additionalProperties: false
+      required: [query]
+      properties:
+        query: { type: string, minLength: 3, maxLength: 1000 }
+        top_k: { type: integer, minimum: 1, maximum: 20, default: 5 }
+        mode: { type: string, enum: [keyword, vector, hybrid], default: hybrid }
+        filters:
+          type: object
+          additionalProperties: false
+          properties:
+            doc_type: { $ref: '#/components/schemas/DocType' }
+            policy_number: { type: string }
+            product_code: { type: string, enum: [TERM_LIFE, HEALTH, MOTOR] }
+    SearchResult:
+      allOf:
+        - $ref: '#/components/schemas/Chunk'
+      type: object
+      required: [score, keyword_score, vector_score]
+      properties:
+        score: { type: number, description: 'Reciprocal Rank Fusion score (ordering only)' }
+        keyword_score: { type: number, description: 'BM25 score, 0 when no keyword matched' }
+        vector_score: { type: [number, 'null'], description: 'Cosine similarity, null when not in the vector pool' }
+    SearchResponse:
+      type: object
+      required: [query, mode, embedding_model, results]
+      properties:
+        query: { type: string }
+        mode: { type: string }
+        embedding_model: { type: string }
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/SearchResult' }

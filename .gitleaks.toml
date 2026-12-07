@@ -1,0 +1,18 @@
+title = "insurance-platform gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Documented test-only values and placeholders"
+regexes = [
+  '''test-only-secret-not-for-production-0123456789''',
+  '''<at-least-32-random-characters>''',
+  '''<random>''',
+  '''Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==''',  # public Azurite dev key
+  '''ci-mock-key''',
+]
+paths = [
+  '''\.env\.example''',
+  '''package-lock\.json''',
+]

@@ -1,0 +1,23 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: insurance
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/proxy-body-size: 11m        # gateway enforces per-route limits
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "130"   # AI document checks
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [app.acme-insurance.example]
+      secretName: insurance-tls
+  rules:
+    - host: app.acme-insurance.example
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend: { service: { name: api-gateway, port: { number: 8080 } } }
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: web, port: { number: 3000 } } }

@@ -1,0 +1,76 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: document-service
+  labels:
+    app: document-service
+    tier: backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: document-service
+  template:
+    metadata:
+      labels:
+        app: document-service
+        tier: backend
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      automountServiceAccountToken: false
+      containers:
+      - name: document-service
+        image: ghcr.io/your-org/insurance/document-service:latest
+        ports:
+        - containerPort: 8007
+        envFrom:
+        - configMapRef:
+            name: platform-config
+        - secretRef:
+            name: document-service-secrets
+        env:
+        - name: PREMIUM_SERVICE_URL
+          value: http://premium-service:8004
+        readinessProbe:
+          httpGet: &id001
+            path: /health
+            port: 8007
+          periodSeconds: 10
+        livenessProbe:
+          httpGet: *id001
+          initialDelaySeconds: 20
+          periodSeconds: 20
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: tmp
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: document-service
+spec:
+  selector:
+    app: document-service
+  ports:
+  - port: 8007
+    targetPort: 8007

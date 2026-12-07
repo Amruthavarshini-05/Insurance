@@ -1,0 +1,392 @@
+openapi: 3.1.0
+info:
+  title: Claims Service
+  version: 1.0.0
+  description: >
+    Customers file claims on active policies and upload the required documents (stored in Azure Blob Storage).
+    AI (OCR + gpt-oss-20b on Azure AI Foundry + rule checks) validates every document and prepares a
+    recommendation; a human claims officer (UNDERWRITER or ADMIN) makes the final decision.
+  license: { name: Proprietary, identifier: LicenseRef-Proprietary }
+servers:
+  - url: http://localhost:8010
+security:
+  - bearerAuth: []
+paths:
+  /claims/requirements:
+    get:
+      operationId: claimRequirements
+      summary: Claim types and required documents per product (any role)
+      parameters:
+        - { name: product_code, in: query, schema: { $ref: '#/components/schemas/ProductCode' } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ClaimTypeRequirement' }
+  /claims:
+    post:
+      operationId: fileClaim
+      summary: Start a claim on one of the caller's ACTIVE policies (CUSTOMER)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClaimCreate' }
+      responses:
+        '201':
+          description: Created in DRAFT; upload the documents in `checklist`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Claim' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    get:
+      operationId: listClaims
+      summary: CUSTOMER sees own claims; staff see all, optionally filtered by status
+      parameters:
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/ClaimStatus' } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ClaimSummary' }
+  /claims/cover:
+    get:
+      operationId: getCover
+      summary: Cover left on a policy before filing (owner or staff; BR-CL11)
+      parameters:
+        - { name: policy_id, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Cover
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cover' }
+        '404': { $ref: '#/components/responses/Error' }
+  /claims/{claim_id}:
+    get:
+      operationId: getClaim
+      summary: Customer view of a claim (owner or staff). No AI risk flags.
+      parameters:
+        - $ref: '#/components/parameters/ClaimId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Claim' }
+        '404': { $ref: '#/components/responses/Error' }
+  /claims/{claim_id}/documents:
+    post:
+      operationId: uploadClaimDocument
+      summary: Upload one document; it is stored in Azure Blob Storage and validated by AI immediately (owner)
+      parameters:
+        - $ref: '#/components/parameters/ClaimId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [doc_type, file]
+              properties:
+                doc_type: { $ref: '#/components/schemas/DocType' }
+                file: { type: string, format: binary }
+      responses:
+        '201':
+          description: Stored and validated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimDocument' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /claims/{claim_id}/documents/{document_id}/file:
+    get:
+      operationId: downloadClaimDocument
+      summary: Original uploaded file (owner or staff)
+      parameters:
+        - $ref: '#/components/parameters/ClaimId'
+        - { name: document_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: File bytes
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/Error' }
+  /claims/{claim_id}/submit:
+    post:
+      operationId: submitClaim
+      summary: Submit for AI review once every required document is uploaded (owner). Review runs in the background.
+      parameters:
+        - $ref: '#/components/parameters/ClaimId'
+      responses:
+        '202':
+          description: Accepted; status AI_REVIEW, then PENDING_APPROVAL or ACTION_REQUIRED
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Claim' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /claims/{claim_id}/review:
+    get:
+      operationId: getClaimReview
+      summary: Staff view with AI findings, risk flags, recommendation and history (ADMIN, UNDERWRITER)
+      parameters:
+        - $ref: '#/components/parameters/ClaimId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimReview' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /claims/{claim_id}/decision:
+    post:
+      operationId: decideClaim
+      summary: Human decision on a PENDING_APPROVAL claim (ADMIN, UNDERWRITER)
+      parameters:
+        - $ref: '#/components/parameters/ClaimId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecisionRequest' }
+      responses:
+        '200':
+          description: Decided
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimReview' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /claims/{claim_id}/revalidate:
+    post:
+      operationId: revalidateClaim
+      summary: Re-run AI validation, e.g. after the AI service was unavailable (ADMIN, UNDERWRITER)
+      parameters:
+        - $ref: '#/components/parameters/ClaimId'
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimReview' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    ClaimId:
+      name: claim_id
+      in: path
+      required: true
+      schema: { type: string }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {}
+    Money:
+      type: string
+      pattern: '^[0-9]+\.[0-9]{2}$'
+    ProductCode:
+      type: string
+      enum: [TERM_LIFE, HEALTH, MOTOR]
+    ClaimType:
+      type: string
+      enum: [HOSPITALISATION, ACCIDENT_DAMAGE, THEFT, DEATH]
+    ClaimStatus:
+      type: string
+      enum: [DRAFT, AI_REVIEW, ACTION_REQUIRED, PENDING_APPROVAL, APPROVED, REJECTED]
+    DocType:
+      type: string
+      enum: [DISCHARGE_SUMMARY, HOSPITAL_BILL, PAYMENT_RECEIPT, PRESCRIPTION_OR_REPORT, REPAIR_ESTIMATE, DRIVING_LICENCE,
+             VEHICLE_RC, DAMAGE_PHOTO, FIR, POLICE_FINAL_REPORT, DEATH_CERTIFICATE, NOMINEE_ID_PROOF, BANK_PROOF,
+             MEDICAL_CAUSE_OF_DEATH]
+    DocRequirement:
+      type: object
+      required: [doc_type, label, description, required]
+      properties:
+        doc_type: { $ref: '#/components/schemas/DocType' }
+        label: { type: string }
+        description: { type: string }
+        required: { type: boolean }
+    ClaimTypeRequirement:
+      type: object
+      required: [product_code, claim_type, label, documents]
+      properties:
+        product_code: { $ref: '#/components/schemas/ProductCode' }
+        claim_type: { $ref: '#/components/schemas/ClaimType' }
+        label: { type: string }
+        documents: { type: array, items: { $ref: '#/components/schemas/DocRequirement' } }
+    ClaimCreate:
+      type: object
+      additionalProperties: false
+      required: [policy_id, claim_type, incident_date, claimed_amount, description]
+      properties:
+        policy_id: { type: string }
+        claim_type: { $ref: '#/components/schemas/ClaimType' }
+        incident_date: { type: string, format: date }
+        claimed_amount: { type: [number, string] }
+        description: { type: string, minLength: 10, maxLength: 2000 }
+    Check:
+      type: object
+      required: [name, result, detail]
+      properties:
+        name: { type: string }
+        result: { type: string, enum: [PASS, FAIL, UNSURE] }
+        detail: { type: string }
+    ClaimDocument:
+      type: object
+      required: [id, doc_type, label, filename, size_bytes, uploaded_at, validation_status, validation_message, checks]
+      properties:
+        id: { type: string }
+        doc_type: { $ref: '#/components/schemas/DocType' }
+        label: { type: string }
+        filename: { type: string }
+        size_bytes: { type: integer }
+        uploaded_at: { type: string, format: date-time }
+        validation_status: { type: string, enum: [VALID, INVALID, UNVERIFIED] }
+        validation_message: { type: string }
+        checks: { type: array, items: { $ref: '#/components/schemas/Check' } }
+    ChecklistItem:
+      type: object
+      required: [doc_type, label, description, required, document]
+      properties:
+        doc_type: { $ref: '#/components/schemas/DocType' }
+        label: { type: string }
+        description: { type: string }
+        required: { type: boolean }
+        document:
+          oneOf:
+            - $ref: '#/components/schemas/ClaimDocument'
+            - type: 'null'
+    ClaimSummary:
+      type: object
+      required: [id, claim_number, policy_number, product_code, claim_type, claimed_amount, status, customer_name,
+                 created_at, submitted_at]
+      properties:
+        id: { type: string }
+        claim_number: { type: string, pattern: '^CLM-[0-9]{4}-[0-9A-F]{8}$' }
+        policy_number: { type: string }
+        product_code: { $ref: '#/components/schemas/ProductCode' }
+        claim_type: { $ref: '#/components/schemas/ClaimType' }
+        claimed_amount: { $ref: '#/components/schemas/Money' }
+        status: { $ref: '#/components/schemas/ClaimStatus' }
+        customer_name: { type: string }
+        created_at: { type: string, format: date-time }
+        submitted_at: { type: [string, 'null'], format: date-time }
+    Claim:
+      allOf:
+        - $ref: '#/components/schemas/ClaimSummary'
+      type: object
+      required: [policy_id, claim_type_label, incident_date, description, status_message, action_message,
+                 approved_amount, decision_reason, decided_at, sum_insured, available_cover, checklist]
+      properties:
+        policy_id: { type: string }
+        claim_type_label: { type: string }
+        incident_date: { type: string, format: date }
+        description: { type: string }
+        status_message: { type: string, description: 'Plain-language status for the customer' }
+        action_message: { type: [string, 'null'], description: 'What the customer must fix (ACTION_REQUIRED)' }
+        approved_amount: { oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }] }
+        decision_reason: { type: [string, 'null'] }
+        decided_at: { type: [string, 'null'], format: date-time }
+        sum_insured: { $ref: '#/components/schemas/Money' }
+        available_cover:
+          allOf: [{ $ref: '#/components/schemas/Money' }]
+          description: Sum insured minus amounts already approved on other claims of this policy (BR-CL11)
+        checklist: { type: array, items: { $ref: '#/components/schemas/ChecklistItem' } }
+    Cover:
+      type: object
+      additionalProperties: false
+      required: [policy_id, sum_insured, approved_so_far, available_cover, open_claim_number]
+      properties:
+        policy_id: { type: string }
+        sum_insured: { $ref: '#/components/schemas/Money' }
+        approved_so_far: { $ref: '#/components/schemas/Money' }
+        available_cover: { $ref: '#/components/schemas/Money' }
+        open_claim_number: { type: [string, 'null'], description: 'An open claim blocks a new one (BR-CL3)' }
+    RiskFlag:
+      type: object
+      required: [code, detail]
+      properties:
+        code:
+          type: string
+          enum: [EARLY_CLAIM, HIGH_VALUE, DUPLICATE_DOCUMENT, PREVIOUS_CLAIMS, UNVERIFIED_DOCUMENTS, AI_SUSPICIOUS,
+                 EXCEEDS_COVER, PROMPT_INJECTION]
+        detail: { type: string }
+    AiAssessment:
+      type: object
+      required: [recommendation, summary, risk_flags, suggested_amount, reviewed_at, model]
+      properties:
+        recommendation: { type: string, enum: [APPROVE, REVIEW_CAREFULLY], description: 'AI never rejects; a human decides (BR-CL5)' }
+        summary: { type: string }
+        risk_flags: { type: array, items: { $ref: '#/components/schemas/RiskFlag' } }
+        suggested_amount: { $ref: '#/components/schemas/Money' }
+        reviewed_at: { type: string, format: date-time }
+        model: { type: [string, 'null'] }
+    ReviewDocument:
+      allOf:
+        - $ref: '#/components/schemas/ClaimDocument'
+      type: object
+      required: [detected_type, extracted, ai_notes, read_method]
+      properties:
+        detected_type: { type: [string, 'null'] }
+        extracted: { type: object }
+        ai_notes: { type: array, items: { type: string } }
+        read_method: { type: string, enum: [text, pdf-text, ocr, none] }
+    HistoryEntry:
+      type: object
+      required: [from_status, to_status, actor, note, at]
+      properties:
+        from_status: { type: [string, 'null'] }
+        to_status: { type: string }
+        actor: { type: string }
+        note: { type: [string, 'null'] }
+        at: { type: string, format: date-time }
+    ClaimReview:
+      allOf:
+        - $ref: '#/components/schemas/Claim'
+      type: object
+      required: [customer_user_id, approved_so_far, policy_start, policy_end, nominee_name, ai, documents, history,
+                 decided_by, ai_recommendation_at_decision]
+      properties:
+        customer_user_id: { type: string }
+        approved_so_far: { $ref: '#/components/schemas/Money' }
+        policy_start: { type: string, format: date }
+        policy_end: { type: string, format: date }
+        nominee_name: { type: string }
+        ai: { oneOf: [{ $ref: '#/components/schemas/AiAssessment' }, { type: 'null' }] }
+        documents: { type: array, items: { $ref: '#/components/schemas/ReviewDocument' } }
+        history: { type: array, items: { $ref: '#/components/schemas/HistoryEntry' } }
+        decided_by: { type: [string, 'null'] }
+        ai_recommendation_at_decision: { type: [string, 'null'] }
+    DecisionRequest:
+      type: object
+      additionalProperties: false
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [APPROVE, REJECT, REQUEST_DOCUMENTS] }
+        approved_amount: { type: [number, string, 'null'], description: 'Required for APPROVE' }
+        reason: { type: [string, 'null'], maxLength: 2000, description: 'Required (min 10 chars) for REJECT and REQUEST_DOCUMENTS' }

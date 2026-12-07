@@ -1,0 +1,14 @@
+# {{ meta.title }}
+
+## Summary
+Received {{ amount | inr }} from {{ customer_name }} towards the first annual premium of policy {{ policy_number }} ({{ product_name }}).
+
+## Payment Details
+| Field | Value |
+|---|---|
+| Payment ID | {{ payment_id }} |
+| Provider reference | {{ provider_ref }} |
+| Method | {{ method }} |
+| Amount | {{ amount | inr }} |
+| Currency | {{ currency }} |
+| Paid at (UTC) | {{ paid_at }} |

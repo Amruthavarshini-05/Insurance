@@ -1,0 +1,17 @@
+# {{ meta.title }}
+
+## Overview
+{{ product.name }} (product code {{ product.product_code }}) is an individual insurance product sold directly online.
+
+## Eligibility
+Customers aged {{ product.min_age }} to {{ product.max_age }} years with a completed customer profile can apply.
+
+## Cover Limits
+- Sum insured: {{ product.min_sum_insured | inr }} to {{ product.max_sum_insured | inr }}
+- Policy term: {{ product.min_term_years }} to {{ product.max_term_years }} year(s)
+
+## Premium Basis
+The annual premium depends on the sum insured, the age band, smoking status and occupation class, with GST added where applicable. A minimum premium applies.
+
+## How to Buy
+Register, complete your profile, request a quote, apply from the quote, wait for underwriting approval, then pay the first annual premium online.

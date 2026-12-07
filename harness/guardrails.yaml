@@ -1,0 +1,107 @@
+# Machine-readable guardrails. Human-readable version: docs/03-harness.md
+# Enforced by CI (.github/workflows/ci.yml) and `make guard` / `make verify`.
+version: 1
+
+defaults: &defaults
+  guardians:
+    input_validation: required        # pydantic extra=forbid / zod strict on every write model
+    output_validation: required       # response_model / explicit public serializers
+    secrets_in_code: forbidden        # gitleaks + harness/check_secrets.py
+    stack_traces_in_responses: forbidden
+    pii_in_logs: forbidden
+    record_access_policy: required    # insurance_common/access.py: own record or 404, forbidden action 403
+  verification:
+    unit_tests: required
+    integration_tests: required
+    contract_tests: required          # implementation == specs/<svc>/openapi.yaml
+    lint: required
+    security_lint: required
+    coverage_min: 80
+  governance:
+    audit_logging: required           # every request + every state change
+    rbac: required                    # every endpoint declares roles
+    spec_approval_before_prod: required
+    reviewers_before_merge: 1
+
+shared_guardrails: libs/py-common/insurance_common/guardrails.py   # prompt/answer/JSON validation, PII, injection
+
+services:
+  api-gateway:      { <<: *defaults, language: javascript, path: gateway, spec: specs/api-gateway/routing.md }
+  auth-service:     { <<: *defaults, language: python, path: services/auth-service, spec: specs/auth-service/openapi.yaml }
+  customer-service:
+    <<: *defaults
+    language: python
+    path: services/customer-service
+    spec: specs/customer-service/openapi.yaml
+    extra:
+      kyc_before_policy: required              # BR-K1 (enforced in policy-service)
+      kyc_pattern_matching: required           # BR-K3: PAN structure, Aadhaar Verhoeff, passport, DL, EPIC
+      kyc_keyword_matching: required           # BR-K4: issuer keywords, other-type keywords, blocked words
+      llm_output_cross_checked: required       # BR-K5: AI number must equal the pattern match
+      id_numbers_masked_and_hashed: required   # BR-K7: never store full ID numbers or OCR text
+      private_blob_container: insurance-kyc
+  policy-service:   { <<: *defaults, language: python, path: services/policy-service, spec: specs/policy-service/openapi.yaml }
+  premium-service:  { <<: *defaults, language: python, path: services/premium-service, spec: specs/premium-service/openapi.yaml }
+  payment-service:
+    <<: *defaults
+    language: python
+    path: services/payment-service
+    spec: specs/payment-service/openapi.yaml
+    extra:
+      card_data: forbidden            # BR-PAY4
+      idempotency_key: required       # BR-PAY2
+  notification-service: { <<: *defaults, language: javascript, path: services/notification-service, spec: specs/notification-service/openapi.yaml }
+  document-service:
+    <<: *defaults
+    language: python
+    path: services/document-service
+    spec: specs/document-service/openapi.yaml
+    extra:
+      document_output_guard: required # metadata schema + fixed sections before storage
+      rag_access_filter_before_ranking: required
+  admin-service:    { <<: *defaults, language: python, path: services/admin-service, spec: specs/admin-service/openapi.yaml }
+  assistant-service:
+    <<: *defaults
+    language: python
+    path: services/assistant-service
+    spec: specs/assistant-service/openapi.yaml
+    extra:
+      retrieval_with_callers_token: required      # BR-RAG5
+      no_llm_call_without_relevant_passages: required  # BR-RAG3
+      citation_validation: required               # BR-RAG2
+      reasoning_text_stripped: required
+      audit_without_question_or_answer_text: required  # BR-RAG7
+      prompt_validation: required                 # BR-G1: injection questions blocked before retrieval/model
+      pii_redacted_before_model: required         # BR-G2
+      answer_validation: required                 # BR-G3: PII, links, outcome promises, prompt leaks
+      rag_eval_min_hit_rate: 0.9
+  claims-service:
+    <<: *defaults
+    language: python
+    path: services/claims-service
+    spec: specs/claims-service/openapi.yaml
+    extra:
+      ai_never_decides: required               # BR-CL5: only ADMIN/UNDERWRITER approve or reject
+      ai_findings_staff_only: required         # BR-CL7
+      document_text_passed_as_data: required   # AC-CLM-14 prompt injection
+      llm_down_degrades_to_human: required     # AC-CLM-09
+      upload_type_size_magic_checks: required  # BR-CL4
+      private_blob_container: insurance-claims # BR-CL8
+      llm_json_validated: required             # BR-G4
+      cover_limits: required                   # BR-CL11: available cover = sum insured - approved
+      underwriter_approval_limit: 200000       # BR-CL12
+  web:              { <<: *defaults, language: typescript, path: web, spec: specs/web/ui-spec.md }
+
+review_checkpoints:
+  - name: spec-review
+    when: specs/** or docs/02-domain-context.md changes
+    approvers: [architect]
+    required_approvals: 2
+  - name: code-review
+    when: any change
+    approvers: [service owner from CODEOWNERS]
+    required_approvals: 1
+  - name: production-deploy
+    when: deploy-production job
+    approvers: [release manager]
+    requires: [all CI checks green, all specs APPROVED]

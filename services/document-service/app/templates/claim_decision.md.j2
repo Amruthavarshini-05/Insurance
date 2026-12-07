@@ -1,0 +1,13 @@
+# {{ meta.title }}
+
+## Summary
+Dear {{ customer_name }}, this letter confirms our decision on claim {{ claim_number }} ({{ claim_type_label }}) under policy {{ policy_number }} ({{ product_name }}).
+
+## Decision
+{% if approved %}Decision: Approved on {{ generated_date }} by our claims team.{% else %}Decision: Not approved on {{ generated_date }}.{% endif %}{% if reason %} Reason: {{ reason }}{% endif %}
+
+## Amount
+Amount claimed: {{ claimed_amount | inr }}. Amount approved: {% if approved %}{{ approved_amount | inr }}{% else %}₹0.00{% endif %}.
+
+## Next Steps
+{% if approved %}Our settlement team will pay the approved amount to your registered bank account and contact you if anything else is needed. Quote {{ claim_number }} in any message about this claim.{% else %}If you have documents that were not considered, contact support quoting {{ claim_number }}. You can file a new claim on this policy for a different incident.{% endif %}

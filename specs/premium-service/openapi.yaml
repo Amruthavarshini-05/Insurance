@@ -1,0 +1,247 @@
+openapi: 3.1.0
+info:
+  title: Premium Calculation Service
+  version: 1.0.0
+  description: Product catalog, versioned premium rules (admin-configurable) and explainable premium calculation.
+  license: { name: Proprietary, identifier: LicenseRef-Proprietary }
+servers:
+  - url: http://localhost:8004
+security:
+  - bearerAuth: []
+paths:
+  /premium/products:
+    get:
+      operationId: listProducts
+      summary: Public product catalog with bounds
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Product' }
+  /premium/calculate:
+    post:
+      operationId: calculatePremium
+      summary: Calculate a premium with full breakdown (CUSTOMER, ADMIN, UNDERWRITER, SERVICE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CalculationRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Calculation' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /premium/rules:
+    get:
+      operationId: listRules
+      summary: Current rules for all products (ADMIN, UNDERWRITER)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PremiumRule' }
+  /premium/rules/{product_code}:
+    parameters:
+      - $ref: '#/components/parameters/ProductCode'
+    get:
+      operationId: getRule
+      summary: Current rule for a product (ADMIN, UNDERWRITER)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PremiumRule' }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      operationId: updateRule
+      summary: Replace a product's rule; creates a new version (ADMIN, BR-R1)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PremiumRuleInput' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PremiumRule' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /premium/rules/{product_code}/history:
+    parameters:
+      - $ref: '#/components/parameters/ProductCode'
+    get:
+      operationId: getRuleHistory
+      summary: All versions of a product's rule (ADMIN, UNDERWRITER)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PremiumRule' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    ProductCode:
+      name: product_code
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/ProductCode' }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {}
+    ProductCode:
+      type: string
+      enum: [TERM_LIFE, HEALTH, MOTOR]
+    Money:
+      type: string
+      pattern: '^-?[0-9]+\.[0-9]{2}$'
+    Rate:
+      type: string
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+    Product:
+      type: object
+      required: [product_code, name, min_sum_insured, max_sum_insured, min_term_years, max_term_years, min_age, max_age]
+      properties:
+        product_code: { $ref: '#/components/schemas/ProductCode' }
+        name: { type: string }
+        min_sum_insured: { $ref: '#/components/schemas/Money' }
+        max_sum_insured: { $ref: '#/components/schemas/Money' }
+        min_term_years: { type: integer }
+        max_term_years: { type: integer }
+        min_age: { type: integer }
+        max_age: { type: integer }
+    CalculationRequest:
+      type: object
+      additionalProperties: false
+      required: [product_code, sum_insured, term_years, age, smoker, occupation_class]
+      properties:
+        product_code: { $ref: '#/components/schemas/ProductCode' }
+        sum_insured: { type: [number, string], description: 'INR' }
+        term_years: { type: integer, minimum: 1, maximum: 40 }
+        age: { type: integer, minimum: 0, maximum: 120 }
+        smoker: { type: boolean }
+        occupation_class: { type: string, enum: [LOW, MEDIUM, HIGH] }
+    Breakdown:
+      type: object
+      required: [base_premium, age_factor, risk_multiplier, loaded_premium, min_premium_applied, net_premium, gst_rate, gst, total_premium]
+      properties:
+        base_premium: { $ref: '#/components/schemas/Money' }
+        age_factor: { $ref: '#/components/schemas/Rate' }
+        risk_multiplier: { $ref: '#/components/schemas/Rate' }
+        loaded_premium: { $ref: '#/components/schemas/Money' }
+        min_premium_applied: { type: boolean }
+        net_premium: { $ref: '#/components/schemas/Money' }
+        gst_rate: { $ref: '#/components/schemas/Rate' }
+        gst: { $ref: '#/components/schemas/Money' }
+        total_premium: { $ref: '#/components/schemas/Money' }
+    Calculation:
+      type: object
+      required: [calculation_id, product_code, rule_version, sum_insured, term_years, age, smoker, occupation_class, breakdown, total_premium, calculated_at]
+      properties:
+        calculation_id: { type: string }
+        product_code: { $ref: '#/components/schemas/ProductCode' }
+        rule_version: { type: integer }
+        sum_insured: { $ref: '#/components/schemas/Money' }
+        term_years: { type: integer }
+        age: { type: integer }
+        smoker: { type: boolean }
+        occupation_class: { type: string }
+        breakdown: { $ref: '#/components/schemas/Breakdown' }
+        total_premium: { $ref: '#/components/schemas/Money' }
+        calculated_at: { type: string, format: date-time }
+    AgeBand:
+      type: object
+      additionalProperties: false
+      required: [min_age, max_age, factor]
+      properties:
+        min_age: { type: integer, minimum: 0 }
+        max_age: { type: integer, maximum: 120 }
+        factor: { type: [number, string] }
+    PremiumRuleInput:
+      type: object
+      additionalProperties: false
+      required: [name, base_rate_per_thousand, min_sum_insured, max_sum_insured, min_term_years, max_term_years,
+                 age_bands, smoker_loading, occupation_loadings, min_premium, gst_rate]
+      properties:
+        name: { type: string, minLength: 3, maxLength: 80 }
+        base_rate_per_thousand: { type: [number, string] }
+        min_sum_insured: { type: [number, string] }
+        max_sum_insured: { type: [number, string] }
+        min_term_years: { type: integer, minimum: 1 }
+        max_term_years: { type: integer, maximum: 40 }
+        age_bands:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/AgeBand' }
+        smoker_loading: { type: [number, string] }
+        occupation_loadings:
+          type: object
+          additionalProperties: false
+          required: [LOW, MEDIUM, HIGH]
+          properties:
+            LOW: { type: [number, string] }
+            MEDIUM: { type: [number, string] }
+            HIGH: { type: [number, string] }
+        min_premium: { type: [number, string] }
+        gst_rate: { type: [number, string], description: '0 to 0.5' }
+    PremiumRule:
+      type: object
+      required: [product_code, name, version, base_rate_per_thousand, min_sum_insured, max_sum_insured, min_term_years,
+                 max_term_years, age_bands, smoker_loading, occupation_loadings, min_premium, gst_rate, updated_by, updated_at]
+      properties:
+        product_code: { $ref: '#/components/schemas/ProductCode' }
+        name: { type: string }
+        version: { type: integer }
+        base_rate_per_thousand: { $ref: '#/components/schemas/Rate' }
+        min_sum_insured: { $ref: '#/components/schemas/Money' }
+        max_sum_insured: { $ref: '#/components/schemas/Money' }
+        min_term_years: { type: integer }
+        max_term_years: { type: integer }
+        age_bands:
+          type: array
+          items:
+            type: object
+            required: [min_age, max_age, factor]
+            properties:
+              min_age: { type: integer }
+              max_age: { type: integer }
+              factor: { $ref: '#/components/schemas/Rate' }
+        smoker_loading: { $ref: '#/components/schemas/Rate' }
+        occupation_loadings:
+          type: object
+          required: [LOW, MEDIUM, HIGH]
+          properties:
+            LOW: { $ref: '#/components/schemas/Rate' }
+            MEDIUM: { $ref: '#/components/schemas/Rate' }
+            HIGH: { $ref: '#/components/schemas/Rate' }
+        min_premium: { $ref: '#/components/schemas/Money' }
+        gst_rate: { $ref: '#/components/schemas/Rate' }
+        updated_by: { type: string }
+        updated_at: { type: string, format: date-time }

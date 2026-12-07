@@ -1,0 +1,34 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: insurance-prod
+resources: [../../base]
+images:
+  - { name: ghcr.io/your-org/insurance/auth-service, newTag: "1.0.0" }
+  - { name: ghcr.io/your-org/insurance/customer-service, newTag: "1.0.0" }
+  - { name: ghcr.io/your-org/insurance/policy-service, newTag: "1.0.0" }
+  - { name: ghcr.io/your-org/insurance/premium-service, newTag: "1.0.0" }
+  - { name: ghcr.io/your-org/insurance/payment-service, newTag: "1.0.0" }
+  - { name: ghcr.io/your-org/insurance/notification-service, newTag: "1.0.0" }
+  - { name: ghcr.io/your-org/insurance/document-service, newTag: "1.0.0" }
+  - { name: ghcr.io/your-org/insurance/admin-service, newTag: "1.0.0" }
+  - { name: ghcr.io/your-org/insurance/assistant-service, newTag: "1.0.0" }
+  - { name: ghcr.io/your-org/insurance/claims-service, newTag: "1.0.0" }
+  - { name: ghcr.io/your-org/insurance/api-gateway, newTag: "1.0.0" }
+  - { name: ghcr.io/your-org/insurance/web, newTag: "1.0.0" }
+replicas:
+  - { name: auth-service, count: 3 }
+  - { name: customer-service, count: 3 }
+  - { name: policy-service, count: 3 }
+  - { name: premium-service, count: 3 }
+  - { name: payment-service, count: 3 }
+  - { name: notification-service, count: 3 }
+  - { name: document-service, count: 3 }
+  - { name: admin-service, count: 3 }
+  - { name: assistant-service, count: 3 }
+  - { name: claims-service, count: 3 }
+  - { name: api-gateway, count: 3 }
+  - { name: web, count: 3 }
+configMapGenerator:
+  - name: platform-config
+    behavior: merge
+    envs: [config.env]

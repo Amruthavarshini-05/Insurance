@@ -1,0 +1,28 @@
+# Non-secret configuration shared by all services. Secrets come from <service>-secrets (External Secrets Operator).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: platform-config
+data:
+  BUSINESS_TZ: Asia/Kolkata
+  TENANT_ID: acme-insurance
+  EXPOSE_API_DOCS: "false"
+  REDIS_URL: redis://redis.insurance-data.svc:6379/0   # replace with managed Redis (ElastiCache / Memorystore)
+  PAYMENT_PROVIDER: mock
+  QUOTE_VALIDITY_DAYS: "30"
+  STORAGE: postgres
+  EMAIL_MODE: smtp
+  SMTP_HOST: smtp.example.internal
+  SMTP_PORT: "587"
+  CORS_ORIGINS: https://app.acme-insurance.example
+  # RAG: documents in Azure Blob Storage (connection string comes from document-service-secrets)
+  AZURE_STORAGE_CONTAINER: insurance-documents
+  AZURE_STORAGE_CLAIMS_CONTAINER: insurance-claims
+  AZURE_STORAGE_KYC_CONTAINER: insurance-kyc
+  UNDERWRITER_CLAIM_LIMIT: "200000"
+  EMBEDDINGS: local
+  # Assistant + claims AI checks: Azure AI Foundry deployment (endpoint + key come from each service's secret)
+  AZURE_AI_MODEL: gpt-oss-20b
+  AZURE_AI_AUTH: auto
+  AZURE_AI_REASONING_EFFORT: low
+  RAG_MIN_VECTOR_SCORE: "0.55"

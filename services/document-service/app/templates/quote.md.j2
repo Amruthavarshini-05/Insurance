@@ -1,0 +1,31 @@
+# {{ meta.title }}
+
+## Summary
+Quote for {{ product_name }} prepared for {{ customer_name }} on {{ generated_date }}. The total annual premium is {{ total_premium | inr }} for a sum insured of {{ sum_insured | inr }}.
+
+## Cover Details
+- Product: {{ product_name }} ({{ product_code }})
+- Sum insured: {{ sum_insured | inr }}
+- Policy term: {{ term_years }} year(s)
+- Age at quote: {{ age_at_quote }}
+
+## Premium Breakdown
+| Component | Value |
+|---|---|
+| Base premium | {{ breakdown.base_premium | inr }} |
+| Age factor | {{ breakdown.age_factor }} |
+| Risk multiplier | {{ breakdown.risk_multiplier }} |
+| Net premium | {{ breakdown.net_premium | inr }} |
+| GST ({{ breakdown.gst_rate | pct }}) | {{ breakdown.gst | inr }} |
+| Total annual premium | {{ total_premium | inr }} |
+
+{% if breakdown.min_premium_applied %}
+The minimum premium for this product applies to this quote.
+{% endif %}
+Calculated with premium rule version {{ rule_version }}.
+
+## Validity
+This quote is valid until {{ valid_until_date }}. The premium shown is fixed for this quote even if premium rules change before then.
+
+## Next Steps
+Apply for the policy from My Quotes before the quote expires. Every application is reviewed by an underwriter; payment is requested only after approval.

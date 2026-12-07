@@ -1,0 +1,240 @@
+openapi: 3.1.0
+info:
+  title: Admin Service
+  version: 1.0.0
+  description: >
+    Back-office: underwriting review workflow, notification campaigns and reporting. Owns review records,
+    campaigns and an event-log read model. Does not own policy or pricing data (premium rules are managed via
+    premium-service, which enforces ADMIN).
+  license: { name: Proprietary, identifier: LicenseRef-Proprietary }
+servers:
+  - url: http://localhost:8008
+security:
+  - bearerAuth: []
+paths:
+  /admin/policies/pending:
+    get:
+      operationId: listPendingPolicies
+      summary: Policies waiting for underwriting (ADMIN, UNDERWRITER)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PolicySummary' }
+        '403': { $ref: '#/components/responses/Error' }
+  /admin/policies/{policy_id}/review:
+    post:
+      operationId: reviewPolicy
+      summary: Approve or reject a pending policy (ADMIN, UNDERWRITER)
+      parameters:
+        - { name: policy_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewRequest' }
+      responses:
+        '200':
+          description: Review recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Review' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /admin/reviews:
+    get:
+      operationId: listReviews
+      summary: Review history (ADMIN, UNDERWRITER)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Review' }
+  /admin/notifications:
+    post:
+      operationId: sendNotification
+      summary: Send a notification to one customer or all customers (ADMIN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CampaignRequest' }
+      responses:
+        '201':
+          description: Sent
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Campaign' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    get:
+      operationId: listCampaigns
+      summary: Notifications sent by admins (ADMIN)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Campaign' }
+  /admin/reports/summary:
+    get:
+      operationId: reportSummary
+      summary: Business KPIs from the event log (ADMIN, UNDERWRITER)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Summary' }
+  /admin/events:
+    get:
+      operationId: listEvents
+      summary: Recent domain events (governance / audit view) (ADMIN)
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+        - { name: type, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/EventRecord' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {}
+    Money:
+      type: string
+      pattern: '^[0-9]+\.[0-9]{2}$'
+    PolicySummary:
+      type: object
+      required: [id, policy_number, customer_name, customer_user_id, product_code, sum_insured, term_years,
+                 annual_premium, status, nominee_name, submitted_at]
+      properties:
+        id: { type: string }
+        policy_number: { type: string }
+        customer_name: { type: string }
+        customer_user_id: { type: string }
+        product_code: { type: string }
+        sum_insured: { $ref: '#/components/schemas/Money' }
+        term_years: { type: integer }
+        annual_premium: { $ref: '#/components/schemas/Money' }
+        status: { type: string }
+        nominee_name: { type: string }
+        submitted_at: { type: string, format: date-time }
+    ReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [APPROVE, REJECT] }
+        reason: { type: [string, 'null'], maxLength: 1000, description: 'Required (min 10 chars) for REJECT (BR-P3)' }
+    Review:
+      type: object
+      required: [id, policy_id, policy_number, decision, reason, reviewer_user_id, resulting_status, created_at]
+      properties:
+        id: { type: string }
+        policy_id: { type: string }
+        policy_number: { type: string }
+        decision: { type: string, enum: [APPROVE, REJECT] }
+        reason: { type: [string, 'null'] }
+        reviewer_user_id: { type: string }
+        resulting_status: { type: string }
+        created_at: { type: string, format: date-time }
+    CampaignRequest:
+      type: object
+      additionalProperties: false
+      required: [audience, subject, body, channels]
+      properties:
+        audience: { type: string, enum: [ALL_CUSTOMERS, USER] }
+        recipient_user_id: { type: [string, 'null'], description: 'Required when audience = USER' }
+        subject: { type: string, minLength: 3, maxLength: 150 }
+        body: { type: string, minLength: 3, maxLength: 5000 }
+        channels:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { type: string, enum: [IN_APP, EMAIL] }
+    Campaign:
+      type: object
+      required: [id, audience, recipient_user_id, subject, channels, sent_by, notification_id, delivered_count, created_at]
+      properties:
+        id: { type: string }
+        audience: { type: string }
+        recipient_user_id: { type: [string, 'null'] }
+        subject: { type: string }
+        channels: { type: array, items: { type: string } }
+        sent_by: { type: string }
+        notification_id: { type: string }
+        delivered_count: { type: integer }
+        created_at: { type: string, format: date-time }
+    ProductStats:
+      type: object
+      required: [quotes, policies_submitted, policies_active, premium_collected]
+      properties:
+        quotes: { type: integer }
+        policies_submitted: { type: integer }
+        policies_active: { type: integer }
+        premium_collected: { $ref: '#/components/schemas/Money' }
+    Summary:
+      type: object
+      required: [generated_at, users_registered, quotes_created, policies_submitted, policies_approved,
+                 policies_rejected, policies_active, payments_succeeded, payments_failed, premium_collected,
+                 approval_rate, claims, by_product]
+      properties:
+        generated_at: { type: string, format: date-time }
+        users_registered: { type: integer }
+        quotes_created: { type: integer }
+        policies_submitted: { type: integer }
+        policies_approved: { type: integer }
+        policies_rejected: { type: integer }
+        policies_active: { type: integer }
+        payments_succeeded: { type: integer }
+        payments_failed: { type: integer }
+        premium_collected: { $ref: '#/components/schemas/Money' }
+        approval_rate: { type: [number, 'null'], description: 'approved / (approved + rejected)' }
+        claims:
+          type: object
+          description: From claims-service events; a claim is counted by its latest state
+          required: [submitted, awaiting_officer, awaiting_customer, approved, rejected, amount_approved]
+          properties:
+            submitted: { type: integer }
+            awaiting_officer: { type: integer }
+            awaiting_customer: { type: integer }
+            approved: { type: integer }
+            rejected: { type: integer }
+            amount_approved: { $ref: '#/components/schemas/Money' }
+        by_product:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/ProductStats' }
+    EventRecord:
+      type: object
+      required: [event_id, type, producer, occurred_at, data]
+      properties:
+        event_id: { type: string }
+        type: { type: string }
+        producer: { type: string }
+        occurred_at: { type: string }
+        data: { type: object }

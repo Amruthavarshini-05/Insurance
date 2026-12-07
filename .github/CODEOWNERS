@@ -1,0 +1,23 @@
+# Review checkpoints before merge (replace the team handles with your GitHub teams).
+*                                   @your-org/platform-engineers
+/docs/                              @your-org/architects
+/specs/                             @your-org/architects
+/CLAUDE.md                          @your-org/architects
+/.claude/                           @your-org/architects
+/harness/                           @your-org/architects @your-org/security
+/libs/py-common/                    @your-org/architects @your-org/security
+/services/auth-service/             @your-org/identity-team @your-org/security
+/services/payment-service/          @your-org/payments-team @your-org/security
+/services/premium-service/          @your-org/pricing-team
+/services/policy-service/           @your-org/policy-team
+/services/customer-service/         @your-org/policy-team
+/services/document-service/         @your-org/ai-team
+/services/notification-service/     @your-org/engagement-team
+/services/admin-service/            @your-org/backoffice-team
+/services/assistant-service/        @your-org/ai-team @your-org/security
+/services/claims-service/           @your-org/claims-team @your-org/ai-team @your-org/security
+/harness/rag_eval/                  @your-org/ai-team
+/gateway/                           @your-org/platform-engineers @your-org/security
+/web/                               @your-org/frontend-team
+/deploy/                            @your-org/platform-engineers
+/.github/                           @your-org/platform-engineers

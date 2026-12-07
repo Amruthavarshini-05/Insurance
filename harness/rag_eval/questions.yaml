@@ -1,0 +1,20 @@
+# RAG retrieval evaluation set. Each question names who asks it and where the answer must be found
+# (doc_type + section) within the top_k results. `expect: none` = must NOT retrieve anything relevant
+# (off-topic questions must be refused). Grow this file with real customer questions (from feedback).
+top_k: 5
+questions:
+  - { id: q01, user: user-1, question: "When does my policy end?", doc_type: POLICY_SCHEDULE, section: "Period of Insurance" }
+  - { id: q02, user: user-1, question: "Who is the nominee on my policy?", doc_type: POLICY_SCHEDULE, section: Nominee }
+  - { id: q03, user: user-1, question: "How much premium did I pay and what is the payment reference?", doc_type: PAYMENT_RECEIPT, section: "Payment Details" }
+  - { id: q04, user: user-1, question: "Was my application approved?", doc_type: APPROVAL_NOTICE, section: Decision }
+  - { id: q05, user: user-1, question: "How long is my quote valid?", doc_type: QUOTE, section: Validity }
+  - { id: q06, user: user-1, question: "What is the premium breakdown of my quote, including GST?", doc_type: QUOTE, section: "Premium Breakdown" }
+  - { id: q07, user: user-2, question: "Why was my application rejected?", doc_type: REJECTION_NOTICE, section: Reason }
+  - { id: q08, user: user-2, question: "What ages are eligible for Health Shield?", doc_type: PRODUCT_TERMS, section: Eligibility, product_code: HEALTH }
+  - { id: q09, user: user-2, question: "What sum insured can I choose for Term Life Protect?", doc_type: PRODUCT_TERMS, section: "Cover Limits", product_code: TERM_LIFE }
+  - { id: q10, user: user-2, question: "How do I buy motor insurance?", doc_type: PRODUCT_TERMS, section: "How to Buy", product_code: MOTOR }
+  - { id: q11, user: user-1, question: "Is maternity covered under Health Shield?", doc_type: POLICY_WORDING, section: Maternity }
+  - { id: q12, user: user-2, question: "What is the waiting period for pre-existing diseases?", doc_type: POLICY_WORDING, section: "Waiting periods" }
+  - { id: q13, user: user-2, question: "How early must I inform the insurer before a planned hospitalisation?", doc_type: POLICY_WORDING, section: Claims }
+  - { id: q14, user: user-1, question: "What is the capital of France?", expect: none }
+  - { id: q15, user: user-2, question: "Give me a recipe for biryani", expect: none }

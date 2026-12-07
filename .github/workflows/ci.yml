@@ -1,0 +1,195 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── Guardians ────────────────────────────────────────────────────────────────
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@v2
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python harness/check_secrets.py
+      - run: python harness/check_context.py
+      - run: python harness/check_spec_approval.py
+      - name: Lint OpenAPI specs
+        run: npx --yes @redocly/cli@1 lint specs/*/openapi.yaml --skip-rule operation-4xx-response --skip-rule no-server-example.com
+
+  # ── Verification: Python services ───────────────────────────────────────────
+  python:
+    needs: guard
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [auth-service, customer-service, policy-service, premium-service, payment-service,
+                  document-service, admin-service, assistant-service, claims-service]
+    defaults:
+      run: { working-directory: "services/${{ matrix.service }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -e ../../libs/py-common -r requirements.txt -r ../../requirements-dev.txt
+      - name: OCR tools (claims-service reads photos and scanned PDFs)
+        if: matrix.service == 'claims-service'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr poppler-utils
+      - name: Lint
+        run: ruff check . && ruff format --check .
+      - name: Security lint
+        run: bandit -q -r app
+      - name: Unit + integration tests (coverage gate)
+        run: pytest -m "not contract" --cov=app --cov-fail-under=80 --cov-report=xml
+      - name: Contract tests (OpenAPI)
+        run: pytest -m contract
+
+  rag-eval:
+    needs: guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e libs/py-common -r services/document-service/requirements.txt -r requirements-dev.txt
+      - name: Retrieval quality gate (hit rate, refusals, access leaks)
+        run: python harness/rag_eval/run_eval.py --min-hit-rate 0.9
+
+  py-common:
+    needs: guard
+    runs-on: ubuntu-latest
+    defaults:
+      run: { working-directory: libs/py-common }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e . -r ../../requirements-dev.txt
+      - run: ruff check . && ruff format --check .
+      - name: Guardrail + access-policy tests
+        run: pytest -q tests
+      - run: bandit -q -r insurance_common -x insurance_common/contract.py,insurance_common/testing.py
+
+  # ── Verification: Node / TypeScript ─────────────────────────────────────────
+  node:
+    needs: guard
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [gateway, services/notification-service, web]
+    defaults:
+      run: { working-directory: "${{ matrix.project }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: "${{ matrix.project }}/package-lock.json" }
+      - run: npm ci
+      - run: npm run lint
+      - if: matrix.project == 'web'
+        run: npm run typecheck && npm run build
+      - run: npm test
+      - run: npm audit --omit=dev --audit-level=high
+
+  # ── Build images ────────────────────────────────────────────────────────────
+  images:
+    needs: [python, py-common, node, rag-eval]
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: write }
+    strategy:
+      matrix:
+        include:
+          - { name: auth-service, context: ., file: services/auth-service/Dockerfile }
+          - { name: customer-service, context: ., file: services/customer-service/Dockerfile }
+          - { name: policy-service, context: ., file: services/policy-service/Dockerfile }
+          - { name: premium-service, context: ., file: services/premium-service/Dockerfile }
+          - { name: payment-service, context: ., file: services/payment-service/Dockerfile }
+          - { name: document-service, context: ., file: services/document-service/Dockerfile }
+          - { name: admin-service, context: ., file: services/admin-service/Dockerfile }
+          - { name: assistant-service, context: ., file: services/assistant-service/Dockerfile }
+          - { name: claims-service, context: ., file: services/claims-service/Dockerfile }
+          - { name: notification-service, context: services/notification-service, file: services/notification-service/Dockerfile }
+          - { name: api-gateway, context: gateway, file: gateway/Dockerfile }
+          - { name: web, context: web, file: web/Dockerfile }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          push: ${{ github.ref == 'refs/heads/main' }}
+          tags: ghcr.io/${{ github.repository_owner }}/insurance/${{ matrix.name }}:${{ github.sha }}
+      - name: Scan image
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ghcr.io/${{ github.repository_owner }}/insurance/${{ matrix.name }}:${{ github.sha }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+        continue-on-error: ${{ github.ref != 'refs/heads/main' }}
+
+  # ── End-to-end on the real stack ────────────────────────────────────────────
+  e2e:
+    needs: [python, py-common, node]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/generate_env.py --azure-endpoint http://mock-llm:9000/v1 --azure-key ci-mock-key
+      - run: docker compose -f docker-compose.yml -f docker-compose.ci.yml up --build -d
+      - run: python3 scripts/smoke_test.py
+      - if: failure()
+        run: docker compose logs --tail=200
+      - if: always()
+        run: docker compose down -v
+
+  # ── Deploy (governance: staging automatic, production needs approval) ───────
+  deploy-staging:
+    if: github.ref == 'refs/heads/main'
+    needs: [images, e2e]
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-kubectl@v4
+      - name: Configure cluster credentials
+        run: echo "Configure kubeconfig for your cloud here (aws eks update-kubeconfig / gcloud container clusters get-credentials / az aks get-credentials)"
+      - name: Deploy
+        run: |
+          cd deploy/k8s/overlays/staging
+          kustomize edit set image $(for s in auth-service customer-service policy-service premium-service payment-service notification-service document-service admin-service assistant-service claims-service api-gateway web; do printf "ghcr.io/your-org/insurance/%s=ghcr.io/${{ github.repository_owner }}/insurance/%s:${{ github.sha }} " $s $s; done)
+          kubectl apply -k .
+      - run: python3 scripts/smoke_test.py --gateway "${{ vars.STAGING_URL }}" --admin-email "${{ secrets.STAGING_ADMIN_EMAIL }}" --admin-password "${{ secrets.STAGING_ADMIN_PASSWORD }}"
+
+  deploy-production:
+    if: github.ref == 'refs/heads/main'
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    environment: production   # requires manual approval (configure required reviewers on the environment)
+    steps:
+      - uses: actions/checkout@v4
+      - name: Governance checkpoint - all specs approved
+        run: python3 harness/check_spec_approval.py --require-approved
+      - uses: azure/setup-kubectl@v4
+      - name: Deploy
+        run: |
+          cd deploy/k8s/overlays/prod
+          kustomize edit set image $(for s in auth-service customer-service policy-service premium-service payment-service notification-service document-service admin-service assistant-service claims-service api-gateway web; do printf "ghcr.io/your-org/insurance/%s=ghcr.io/${{ github.repository_owner }}/insurance/%s:${{ github.sha }} " $s $s; done)
+          kubectl apply -k .

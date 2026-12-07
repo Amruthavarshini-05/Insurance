@@ -1,0 +1,33 @@
+# CI / offline override: replaces the Azure model with a local mock so the full RAG path runs without secrets.
+#   docker compose -f docker-compose.yml -f docker-compose.ci.yml up --build -d
+services:
+  mock-llm:
+    image: python:3.12-slim
+    command: ["python", "/mock_llm.py", "--port", "9000"]
+    volumes:
+      - ./scripts/mock_llm.py:/mock_llm.py:ro
+    networks: [backend]
+
+  assistant-service:
+    environment:
+      AZURE_AI_ENDPOINT: http://mock-llm:9000/v1
+      AZURE_AI_API_KEY: ci-mock-key
+      AZURE_AI_MODEL: mock-gpt-oss
+    depends_on:
+      mock-llm: { condition: service_started }
+
+  customer-service:
+    environment:
+      AZURE_AI_ENDPOINT: http://mock-llm:9000/v1
+      AZURE_AI_API_KEY: ci-mock-key
+      AZURE_AI_MODEL: mock-gpt-oss
+    depends_on:
+      mock-llm: { condition: service_started }
+
+  claims-service:
+    environment:
+      AZURE_AI_ENDPOINT: http://mock-llm:9000/v1
+      AZURE_AI_API_KEY: ci-mock-key
+      AZURE_AI_MODEL: mock-gpt-oss
+    depends_on:
+      mock-llm: { condition: service_started }

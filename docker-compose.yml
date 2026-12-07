@@ -1,0 +1,262 @@
+# Local / single-host deployment of the whole platform.
+#   python scripts/generate_env.py   # creates .env with random secrets (once)
+#   docker compose up --build -d
+# Web app: http://localhost:3000 · Gateway: http://localhost:8080 · Mailpit (emails): http://localhost:8025
+# Documents are stored in Azure Blob Storage: Azurite (local emulator) by default, or your real storage account
+# when AZURE_STORAGE_CONNECTION_STRING is set in .env. The assistant calls your Azure AI Foundry deployment
+# (AZURE_AI_ENDPOINT / AZURE_AI_API_KEY / AZURE_AI_MODEL in .env).
+
+x-python-env: &python-env
+  JWT_SECRET: ${JWT_SECRET:?run scripts/generate_env.py first}
+  REDIS_URL: redis://redis:6379/0
+  BUSINESS_TZ: Asia/Kolkata
+  EXPOSE_API_DOCS: ${EXPOSE_API_DOCS:-true}
+
+x-service-defaults: &service-defaults
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    db-init: { condition: service_completed_successfully }
+  networks: [backend]
+
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/generate_env.py first}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 20
+    networks: [backend]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+    networks: [backend]
+
+  # Creates any missing per-service database and role on every start (safe on existing volumes).
+  db-init:
+    image: postgres:16-alpine
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+    entrypoint: ["sh", "/ensure-databases.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD}
+      CUSTOMER_DB_PASSWORD: ${CUSTOMER_DB_PASSWORD}
+      POLICY_DB_PASSWORD: ${POLICY_DB_PASSWORD}
+      PREMIUM_DB_PASSWORD: ${PREMIUM_DB_PASSWORD}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD}
+      DOCUMENT_DB_PASSWORD: ${DOCUMENT_DB_PASSWORD}
+      ADMIN_DB_PASSWORD: ${ADMIN_DB_PASSWORD}
+      ASSISTANT_DB_PASSWORD: ${ASSISTANT_DB_PASSWORD:?run scripts/generate_env.py to add the new settings}
+      CLAIMS_DB_PASSWORD: ${CLAIMS_DB_PASSWORD:?run scripts/generate_env.py to add the new settings}
+    volumes:
+      - ./deploy/postgres/ensure-databases.sh:/ensure-databases.sh:ro
+    networks: [backend]
+
+  # Local Azure Blob Storage emulator (documents + uploaded files)
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.33.0
+    restart: unless-stopped
+    command: ["azurite-blob", "--blobHost", "0.0.0.0", "--location", "/data", "--skipApiVersionCheck"]
+    ports: ["10000:10000"]
+    volumes: [blobdata:/data]
+    networks: [backend]
+
+  mailpit:
+    image: axllent/mailpit:v1.21
+    restart: unless-stopped
+    ports: ["8025:8025"]
+    networks: [backend]
+
+  auth-service:
+    <<: *service-defaults
+    build: { context: ., dockerfile: services/auth-service/Dockerfile }
+    environment:
+      <<: *python-env
+      DATABASE_URL: postgresql+psycopg://auth_svc:${AUTH_DB_PASSWORD}@postgres:5432/auth_db
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD}
+
+  customer-service:
+    <<: *service-defaults
+    build: { context: ., dockerfile: services/customer-service/Dockerfile }
+    environment:
+      <<: *python-env
+      DATABASE_URL: postgresql+psycopg://customer_svc:${CUSTOMER_DB_PASSWORD}@postgres:5432/customer_db
+      # KYC: private Blob container, keyed hash for duplicate ID checks, AI reading of ID documents
+      AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING:-DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;}  # secret-scan: allow (public Azurite dev key)
+      AZURE_STORAGE_KYC_CONTAINER: ${AZURE_STORAGE_KYC_CONTAINER:-insurance-kyc}
+      KYC_HASH_KEY: ${KYC_HASH_KEY:-}
+      AZURE_AI_ENDPOINT: ${AZURE_AI_ENDPOINT:-}
+      AZURE_AI_API_KEY: ${AZURE_AI_API_KEY:-}
+      AZURE_AI_MODEL: ${AZURE_AI_MODEL:-gpt-oss-20b}
+      AZURE_AI_AUTH: ${AZURE_AI_AUTH:-auto}
+      AZURE_AI_API_VERSION: ${AZURE_AI_API_VERSION:-}
+      AZURE_AI_MAX_TOKENS: ${AZURE_AI_MAX_TOKENS:-1500}
+      AZURE_AI_REASONING_EFFORT: ${AZURE_AI_REASONING_EFFORT:-low}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      db-init: { condition: service_completed_successfully }
+      azurite: { condition: service_started }
+
+  premium-service:
+    <<: *service-defaults
+    build: { context: ., dockerfile: services/premium-service/Dockerfile }
+    environment:
+      <<: *python-env
+      DATABASE_URL: postgresql+psycopg://premium_svc:${PREMIUM_DB_PASSWORD}@postgres:5432/premium_db
+
+  policy-service:
+    <<: *service-defaults
+    build: { context: ., dockerfile: services/policy-service/Dockerfile }
+    environment:
+      <<: *python-env
+      DATABASE_URL: postgresql+psycopg://policy_svc:${POLICY_DB_PASSWORD}@postgres:5432/policy_db
+      CUSTOMER_SERVICE_URL: http://customer-service:8002
+      PREMIUM_SERVICE_URL: http://premium-service:8004
+
+  payment-service:
+    <<: *service-defaults
+    build: { context: ., dockerfile: services/payment-service/Dockerfile }
+    environment:
+      <<: *python-env
+      DATABASE_URL: postgresql+psycopg://payment_svc:${PAYMENT_DB_PASSWORD}@postgres:5432/payment_db
+      POLICY_SERVICE_URL: http://policy-service:8003
+      PAYMENT_PROVIDER: mock
+
+  document-service:
+    <<: *service-defaults
+    build: { context: ., dockerfile: services/document-service/Dockerfile }
+    environment:
+      <<: *python-env
+      DATABASE_URL: postgresql+psycopg://document_svc:${DOCUMENT_DB_PASSWORD}@postgres:5432/document_db
+      PREMIUM_SERVICE_URL: http://premium-service:8004
+      TENANT_ID: acme-insurance
+      AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING:-DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;}  # secret-scan: allow (public Azurite dev key)
+      AZURE_STORAGE_CONTAINER: ${AZURE_STORAGE_CONTAINER:-insurance-documents}
+      EMBEDDINGS: ${EMBEDDINGS:-local}
+      AZURE_EMBEDDINGS_ENDPOINT: ${AZURE_EMBEDDINGS_ENDPOINT:-}
+      AZURE_EMBEDDINGS_API_KEY: ${AZURE_EMBEDDINGS_API_KEY:-}
+      AZURE_EMBEDDINGS_MODEL: ${AZURE_EMBEDDINGS_MODEL:-text-embedding-3-small}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      db-init: { condition: service_completed_successfully }
+      azurite: { condition: service_started }
+
+  admin-service:
+    <<: *service-defaults
+    build: { context: ., dockerfile: services/admin-service/Dockerfile }
+    environment:
+      <<: *python-env
+      DATABASE_URL: postgresql+psycopg://admin_svc:${ADMIN_DB_PASSWORD}@postgres:5432/admin_db
+      POLICY_SERVICE_URL: http://policy-service:8003
+      NOTIFICATION_SERVICE_URL: http://notification-service:8006
+
+  assistant-service:
+    <<: *service-defaults
+    build: { context: ., dockerfile: services/assistant-service/Dockerfile }
+    environment:
+      <<: *python-env
+      DATABASE_URL: postgresql+psycopg://assistant_svc:${ASSISTANT_DB_PASSWORD}@postgres:5432/assistant_db
+      DOCUMENT_SERVICE_URL: http://document-service:8007
+      AZURE_AI_ENDPOINT: ${AZURE_AI_ENDPOINT:-}
+      AZURE_AI_API_KEY: ${AZURE_AI_API_KEY:-}
+      AZURE_AI_MODEL: ${AZURE_AI_MODEL:-gpt-oss-20b}
+      AZURE_AI_AUTH: ${AZURE_AI_AUTH:-auto}
+      AZURE_AI_API_VERSION: ${AZURE_AI_API_VERSION:-}
+      AZURE_AI_MAX_TOKENS: ${AZURE_AI_MAX_TOKENS:-1500}
+      AZURE_AI_REASONING_EFFORT: ${AZURE_AI_REASONING_EFFORT:-low}
+      RAG_MIN_VECTOR_SCORE: ${RAG_MIN_VECTOR_SCORE:-0.55}
+
+  claims-service:
+    <<: *service-defaults
+    build: { context: ., dockerfile: services/claims-service/Dockerfile }
+    environment:
+      <<: *python-env
+      DATABASE_URL: postgresql+psycopg://claims_svc:${CLAIMS_DB_PASSWORD}@postgres:5432/claims_db
+      POLICY_SERVICE_URL: http://policy-service:8003
+      AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING:-DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;}  # secret-scan: allow (public Azurite dev key)
+      AZURE_STORAGE_CLAIMS_CONTAINER: ${AZURE_STORAGE_CLAIMS_CONTAINER:-insurance-claims}
+      UNDERWRITER_CLAIM_LIMIT: ${UNDERWRITER_CLAIM_LIMIT:-200000}
+      AZURE_AI_ENDPOINT: ${AZURE_AI_ENDPOINT:-}
+      AZURE_AI_API_KEY: ${AZURE_AI_API_KEY:-}
+      AZURE_AI_MODEL: ${AZURE_AI_MODEL:-gpt-oss-20b}
+      AZURE_AI_AUTH: ${AZURE_AI_AUTH:-auto}
+      AZURE_AI_API_VERSION: ${AZURE_AI_API_VERSION:-}
+      AZURE_AI_MAX_TOKENS: ${AZURE_AI_MAX_TOKENS:-1500}
+      AZURE_AI_REASONING_EFFORT: ${AZURE_AI_REASONING_EFFORT:-low}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      db-init: { condition: service_completed_successfully }
+      azurite: { condition: service_started }
+
+  notification-service:
+    <<: *service-defaults
+    build: { context: services/notification-service }
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      REDIS_URL: redis://redis:6379/0
+      STORAGE: postgres
+      DATABASE_URL: postgres://notification_svc:${NOTIFICATION_DB_PASSWORD}@postgres:5432/notification_db
+      EMAIL_MODE: smtp
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+
+  api-gateway:
+    build: { context: gateway }
+    restart: unless-stopped
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      CORS_ORIGINS: http://localhost:3000,http://localhost:5173
+      AUTH_SERVICE_URL: http://auth-service:8001
+      CUSTOMER_SERVICE_URL: http://customer-service:8002
+      POLICY_SERVICE_URL: http://policy-service:8003
+      PREMIUM_SERVICE_URL: http://premium-service:8004
+      PAYMENT_SERVICE_URL: http://payment-service:8005
+      NOTIFICATION_SERVICE_URL: http://notification-service:8006
+      DOCUMENT_SERVICE_URL: http://document-service:8007
+      ADMIN_SERVICE_URL: http://admin-service:8008
+      ASSISTANT_SERVICE_URL: http://assistant-service:8009
+      CLAIMS_SERVICE_URL: http://claims-service:8010
+    ports: ["8080:8080"]
+    depends_on: [auth-service, customer-service, policy-service, premium-service, payment-service,
+                 notification-service, document-service, admin-service, assistant-service, claims-service]
+    networks: [backend, frontend]
+
+  web:
+    build: { context: web }
+    restart: unless-stopped
+    ports: ["3000:3000"]
+    depends_on: [api-gateway]
+    networks: [frontend]
+
+networks:
+  backend: {}
+  frontend: {}
+
+volumes:
+  pgdata: {}
+  redisdata: {}
+  blobdata: {}

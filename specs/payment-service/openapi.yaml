@@ -1,0 +1,106 @@
+openapi: 3.1.0
+info:
+  title: Payment Service
+  version: 1.0.0
+  description: First-premium payments via a tokenised PSP (mock in this build). Idempotent. Never handles card data.
+  license: { name: Proprietary, identifier: LicenseRef-Proprietary }
+servers:
+  - url: http://localhost:8005
+security:
+  - bearerAuth: []
+paths:
+  /payments:
+    post:
+      operationId: payPremium
+      summary: Pay the first annual premium of an APPROVED policy (CUSTOMER)
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 8, maxLength: 64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentRequest' }
+      responses:
+        '201':
+          description: Payment attempted (status SUCCEEDED or FAILED)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '200':
+          description: Idempotent replay of an earlier request with the same key
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    get:
+      operationId: listPayments
+      summary: CUSTOMER sees own payments; staff see all
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Payment' }
+  /payments/{payment_id}:
+    get:
+      operationId: getPayment
+      summary: One payment (owner or staff)
+      parameters:
+        - { name: payment_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '404': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {}
+    PaymentRequest:
+      type: object
+      additionalProperties: false
+      required: [policy_id, method, payment_token]
+      properties:
+        policy_id: { type: string }
+        method: { type: string, enum: [CARD, UPI, NETBANKING] }
+        payment_token:
+          type: string
+          pattern: '^tok_[A-Za-z0-9_]{3,64}$'
+          description: PSP token from the client-side checkout. Mock PSP declines tokens starting with tok_fail.
+    Payment:
+      type: object
+      additionalProperties: false
+      required: [id, policy_id, policy_number, customer_user_id, amount, currency, method, status, provider_ref,
+                 failure_reason, created_at]
+      properties:
+        id: { type: string }
+        policy_id: { type: string }
+        policy_number: { type: string }
+        customer_user_id: { type: string }
+        amount: { type: string, pattern: '^[0-9]+\.[0-9]{2}$' }
+        currency: { type: string, const: INR }
+        method: { type: string, enum: [CARD, UPI, NETBANKING] }
+        status: { type: string, enum: [SUCCEEDED, FAILED] }
+        provider_ref: { type: [string, 'null'] }
+        failure_reason: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }

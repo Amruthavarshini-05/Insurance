@@ -1,0 +1,40 @@
+[project]
+name = "insurance-common"
+version = "0.1.0"
+description = "Shared guardrails for Python microservices: auth/RBAC, audit logging, event bus, DB, contract testing"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.110",
+  "pyjwt>=2.8",
+  "sqlalchemy>=2.0",
+  "redis>=5.0",
+  "pydantic>=2.6",
+  "pyyaml>=6.0",
+  "httpx>=0.27",
+  "jsonschema>=4.21",
+  "tzdata>=2024.1",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["insurance_common*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "S", "UP"]
+ignore = ["B008"]
+
+[tool.ruff.lint.per-file-ignores]
+# test-support modules: asserts are the point, and the secret is a documented test-only value
+"insurance_common/contract.py" = ["S101"]
+"insurance_common/testing.py" = ["S105"]
+"tests/*" = ["S101", "S105", "S106", "S107"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

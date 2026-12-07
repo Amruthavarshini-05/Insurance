@@ -1,0 +1,95 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: assistant-service
+  labels:
+    app: assistant-service
+    tier: backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: assistant-service
+  template:
+    metadata:
+      labels:
+        app: assistant-service
+        tier: backend
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      automountServiceAccountToken: false
+      containers:
+      - name: assistant-service
+        image: ghcr.io/your-org/insurance/assistant-service:latest
+        ports:
+        - containerPort: 8009
+        envFrom:
+        - configMapRef:
+            name: platform-config
+        - secretRef:
+            name: assistant-service-secrets
+        env:
+        - name: DOCUMENT_SERVICE_URL
+          value: http://document-service:8007
+        readinessProbe:
+          httpGet: &id001
+            path: /health
+            port: 8009
+          periodSeconds: 10
+        livenessProbe:
+          httpGet: *id001
+          initialDelaySeconds: 20
+          periodSeconds: 20
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: tmp
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: assistant-service
+spec:
+  selector:
+    app: assistant-service
+  ports:
+  - port: 8009
+    targetPort: 8009
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: assistant-service
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: assistant-service
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70

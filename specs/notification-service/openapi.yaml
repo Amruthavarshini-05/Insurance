@@ -1,0 +1,125 @@
+openapi: 3.1.0
+info:
+  title: Notification Service
+  version: 1.0.0
+  description: In-app and email notifications. Sends lifecycle notifications from domain events and admin broadcasts.
+  license: { name: Proprietary, identifier: LicenseRef-Proprietary }
+servers:
+  - url: http://localhost:8006
+security:
+  - bearerAuth: []
+paths:
+  /notifications/me:
+    get:
+      operationId: myNotifications
+      summary: The caller's in-app notifications, newest first (any role)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Notification' }
+        '401': { $ref: '#/components/responses/Error' }
+  /notifications/{notification_id}/read:
+    post:
+      operationId: markRead
+      summary: Mark one of the caller's notifications as read
+      parameters:
+        - { name: notification_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Notification' }
+        '404': { $ref: '#/components/responses/Error' }
+  /notifications:
+    post:
+      operationId: sendNotification
+      summary: Send to one user or all customers (ADMIN, SERVICE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SendRequest' }
+      responses:
+        '201':
+          description: Sent
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Batch' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    get:
+      operationId: listNotifications
+      summary: All notifications, newest first (ADMIN)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Notification' }
+        '403': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {}
+    Channel:
+      type: string
+      enum: [IN_APP, EMAIL]
+    SendRequest:
+      type: object
+      additionalProperties: false
+      required: [audience, subject, body, channels]
+      properties:
+        audience: { type: string, enum: [ALL_CUSTOMERS, USER] }
+        recipient_user_id: { type: [string, 'null'] }
+        subject: { type: string, minLength: 3, maxLength: 150 }
+        body: { type: string, minLength: 3, maxLength: 5000 }
+        channels:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/Channel' }
+        sent_by: { type: [string, 'null'] }
+    Batch:
+      type: object
+      required: [id, audience, recipient_user_id, channels, subject, delivered_count, created_at]
+      properties:
+        id: { type: string }
+        audience: { type: string }
+        recipient_user_id: { type: [string, 'null'] }
+        channels: { type: array, items: { $ref: '#/components/schemas/Channel' } }
+        subject: { type: string }
+        delivered_count: { type: integer }
+        created_at: { type: string, format: date-time }
+    Notification:
+      type: object
+      required: [id, batch_id, recipient_user_id, subject, body, source, event_type, in_app, email_status,
+                 created_at, read_at]
+      properties:
+        id: { type: string }
+        batch_id: { type: string }
+        recipient_user_id: { type: string }
+        subject: { type: string }
+        body: { type: string }
+        source: { type: string, enum: [SYSTEM, ADMIN] }
+        event_type: { type: [string, 'null'] }
+        in_app: { type: boolean }
+        email_status: { type: string, enum: [SENT, FAILED, SKIPPED, NOT_REQUESTED] }
+        created_at: { type: string, format: date-time }
+        read_at: { type: [string, 'null'], format: date-time }
